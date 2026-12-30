@@ -1,0 +1,37 @@
+방구석 AI 이미지·영상 편집툴 · 영상 구성요소와 소스
+이 앱의 자체 코드에는 별도 공개 이용 허가를 부여하지 않았습니다(UNLICENSED).
+이 표기는 아래 라이브러리에 대해 각 라이선스로 부여된 권리를 제한하지 않습니다.
+브라우저가 제공하는 WebCodecs와 Canvas를 사용합니다. 앱은 FFmpeg, x264 또는 AAC 인코더 바이너리를 배포하지 않습니다.
+
+Mediabunny 1.66.8 · Copyright (c) 2026-present, Vanilagy and contributors
+The Source Code Form is governed by the Mozilla Public License, v. 2.0.
+Unmodified source with original notices and license, free of charge:
+https://chrisckychung.github.io/free-media-editor/mediabunny-1.66.8.tgz
+SHA256 250b5175d647f969745d4eab351d39a3a0bd2039eac1c0444ebe87e4d301b2c2
+Source in package/src, license in package/LICENSE. The application's minified
+mediabunny module is built separately by Vite from the pinned npm release.
+https://chrisckychung.github.io/free-media-editor/MPL-2.0.txt
+https://www.mozilla.org/MPL/2.0/
+
+omggif 1.0.10 · MIT
+// (c) Dean McNamee <dean@gmail.com>, 2013.
+//
+// https://github.com/deanm/omggif
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
