@@ -35,3 +35,10 @@ omggif 1.0.10 · MIT
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
+
+MODNet portrait matting model (models/portrait-v2.onnx) · Apache License 2.0
+https://github.com/ZHKKKe/MODNet · ONNX fp16 conversion: https://huggingface.co/Xenova/modnet
+License text: https://chrisckychung.github.io/free-media-editor/models/MODNet-LICENSE.txt
+
+ONNX Runtime Web 1.31.1 · Copyright (c) Microsoft Corporation · MIT License
+https://github.com/microsoft/onnxruntime

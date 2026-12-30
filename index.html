@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob:; worker-src blob: 'self'; connect-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob:; worker-src blob: 'self'; connect-src 'self' blob:; object-src 'none'; base-uri 'none'">
 <title>이미지·영상 편집툴</title>
-<meta name="description" content="사진 크기 맞추기, 가리기, 화살표·번호, 전후 비교, 움짤 만들기, 영상 자르기까지. 설치 없이 쓰는 무료 편집툴입니다.">
+<meta name="description" content="사진 크기 맞추기, 배경 지우기, 가리기, 화살표·번호, 전후 비교, 움짤 만들기, 영상 자르기까지. 설치 없이 쓰는 무료 편집툴입니다.">
 <meta property="og:title" content="방구석 AI 이미지·영상 편집툴">
 <meta property="og:description" content="설치와 회원가입 없이 사진과 영상을 바로 고칩니다. 파일은 기기 안에서만 바뀝니다.">
 <meta property="og:image" content="https://chrisckychung.github.io/free-media-editor/og.png">
@@ -26,7 +26,7 @@
 <main></main>
 <footer>
 <a class="blog" href="https://blog.naver.com/chris_k_chung" target="_blank" rel="noopener">만든 사람 블로그 · 방구석 AI 독학생의 디지털생활</a>
-<p>v1.0.0 · <a href="./THIRD_PARTY.txt" target="_blank" rel="noopener">오픈소스 라이선스</a> · <a href="./media-license.txt" target="_blank" rel="noopener">영상 라이브러리</a></p>
+<p>v1.1.0 · <a href="./THIRD_PARTY.txt" target="_blank" rel="noopener">오픈소스 라이선스</a> · <a href="./media-license.txt" target="_blank" rel="noopener">영상 라이브러리</a></p>
 </footer>
 <div id="toast" role="alert" hidden></div>
 <script type="module" src="/src/main.ts"></script>

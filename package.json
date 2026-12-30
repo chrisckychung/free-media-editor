@@ -1,6 +1,6 @@
 {
   "name": "free-media-editor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
@@ -15,7 +15,8 @@
     "fflate": "0.8.4",
     "image-size": "2.4.0",
     "mediabunny": "1.66.8",
-    "omggif": "1.0.10"
+    "omggif": "1.0.10",
+    "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

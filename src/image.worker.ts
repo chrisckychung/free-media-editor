@@ -131,8 +131,10 @@ self.onmessage = async ({ data: { id, items, mode, o, logo } }) => {
 				c = resized(c, c.width * r, c.height * r);
 			} else {
 				const n = canvas(w, h), g = ctx(n);
-				g.fillStyle = o.bg;
-				g.fillRect(0, 0, w, h);
+				if (fit === "pad" && !o.clear) {
+					g.fillStyle = o.bg;
+					g.fillRect(0, 0, w, h);
+				}
 				place(g, c, 0, 0, w, h, fit === "cut", o.up);
 				c = n;
 			}

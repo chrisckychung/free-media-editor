@@ -92,6 +92,32 @@ await step("bad file", async () => {
 	await c.setFiles({ name: "x.jpg", mimeType: "image/jpeg", buffer: Buffer.from("not an image") });
 	await d.locator(".out .note", { hasText: "만들지 못한" }).waitFor(); return d.locator(".out").innerText();
 });
+const hexAt = (f, x, y) => execFileSync("ffmpeg", ["-v", "error", "-i", f, "-vf", `format=rgba,crop=1:1:${x}:${y}`, "-frames:v", "1", "-f", "rawvideo", "-"]).toString("hex");
+const only = async (q, f) => { await q.getByRole("button", { name: "이 사진 빼기" }).click(); await pick(q, ".strip .main", [f]); };
+const idle = (q) => q.waitForFunction(() => { const n = document.querySelector(".stage [role=status]"), m = document.querySelector("#p-image .done .main"); return n && m && !m.disabled; }, null, { timeout: 60000 });
+await step("배경: 사람 → 투명", async () => {
+	await d.goto(site + "#image/bg"); await only(d, "person.jpg"); const t0 = Date.now(); await idle(d); const ms = Date.now() - t0;
+	ok(!(await d.locator(".stage [role=status]").innerText()), await d.locator(".stage [role=status]").innerText());
+	await d.screenshot({ path: T + "s-bg.png" });
+	await d.locator(".done .main").click(); await d.locator(".out figure").waitFor(); const n = await save(d, "사진 저장", "cut.png");
+	ok(hexAt(T + "cut.png", 20, 500).endsWith("00"), "배경이 남음"); ok(hexAt(T + "cut.png", 460, 250).endsWith("ff"), "얼굴이 지워짐"); return n + " " + ms + "ms";
+});
+await step("배경: 증명사진 하늘색", async () => {
+	await d.getByRole("button", { name: "하늘색" }).click(); await d.getByRole("button", { name: "증명사진 3×4cm" }).click(); await idle(d); await d.screenshot({ path: T + "s-id.png", fullPage: true });
+	await d.locator(".done .main").click(); await d.locator(".out figure").waitFor(); await save(d, "사진 저장", "id.jpg"); const s = probe(T + "id.jpg").streams[0]; ok(s.width === 708 && s.height === 944); return hexAt(T + "id.jpg", 5, 5);
+});
+await step("배경: 단색 그림, 안쪽 흰색 유지", async () => {
+	await d.getByRole("button", { name: "투명", exact: true }).click(); await d.getByRole("button", { name: "원본", exact: true }).click(); await d.getByRole("button", { name: "단색 배경 그림·로고" }).click(); await idle(d); await only(d, "char.jpg"); await idle(d);
+	const c = d.locator(".stage canvas"); await d.getByRole("button", { name: "지우개" }).click(); await idle(d); let r = await c.boundingBox(); await d.mouse.move(r.x + r.width / 2, r.y + r.height * 0.7); await d.mouse.down(); await d.mouse.move(r.x + r.width * 0.6, r.y + r.height * 0.7, { steps: 5 }); await d.mouse.up();
+	await d.screenshot({ path: T + "s-char.png" });
+	await d.locator(".done .main").click(); await d.locator(".out figure").waitFor(); await save(d, "사진 저장", "char.png");
+	ok(hexAt(T + "char.png", 5, 5).endsWith("00")); ok(hexAt(T + "char.png", 316, 350).endsWith("ff"), "안쪽 흰색이 지워짐"); ok(hexAt(T + "char.png", 440, 560).endsWith("00"), "지우개");
+	await d.getByRole("button", { name: "되돌리기" }).click(); await idle(d); await d.locator(".done .main").click(); await d.locator(".out figure").waitFor(); await save(d, "사진 저장", "char2.png"); ok(hexAt(T + "char2.png", 440, 560).endsWith("ff"), "되돌리기");
+});
+await step("투명 그림 → 크기 맞추기", async () => {
+	await d.goto(site + "#image/size"); await only(d, "char.png"); await d.getByRole("button", { name: "빈칸 넣기" }).click(); await d.getByRole("button", { name: "투명하게" }).click(); await d.waitForTimeout(1200); await d.locator(".out figure").waitFor(); await save(d, "사진 저장", "pad.png"); ok(hexAt(T + "pad.png", 5, 5).endsWith("00"));
+});
+await step("배경: 휴대폰", async () => { await p.goto(site + "#image/bg"); while (await p.getByRole("button", { name: "이 사진 빼기" }).count()) await p.getByRole("button", { name: "이 사진 빼기" }).click(); await p.getByRole("button", { name: "사람 사진" }).click(); await pick(p, ".strip .main", ["person.jpg"]); await idle(p); await p.screenshot({ path: T + "s-bgm.png", fullPage: true }); ok((await wide(p)) <= 0, "가로 넘침"); });
 const v = await page(390, 844, true);
 await step("video load", async () => { await pick(v, ".drop button", ["v.mp4"]); await v.locator(".times strong").waitFor(); await v.waitForTimeout(2500); await v.screenshot({ path: T + "s-video.png", fullPage: true }); ok((await wide(v)) <= 0, "가로 넘침"); });
 const make = async (n = 40000) => { await v.locator(".save .main").click(); await v.locator("#p-video .out figure, #p-video .out .note").first().waitFor({ timeout: n }); return (await v.locator("#p-video .out").innerText()).replace(/\n/g, " "); };

@@ -75,6 +75,10 @@ legend { font-weight: 700; padding: 0 4px; }
 
 .canvas { overflow: auto; background: #26292d; max-height: 72vh; }
 .canvas canvas { display: block; touch-action: none; cursor: crosshair; height: auto; }
+.clear { background: repeating-conic-gradient(#cfd3d7 0 25%, #fff 0 50%) 0 0/24px 24px; }
+.clear canvas { width: 100%; }
+.warn { border-left: 4px solid var(--red); padding: 4px 0 4px 12px; color: var(--ink); }
+input[type="range"] { width: min(360px, 80vw); padding: 0; accent-color: var(--red); }
 .stage { width: 100%; max-width: calc(72vh * var(--ratio, 2)); }
 .done, .save { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 18px 0 12px; }
 .save { align-items: flex-end; border-top: 1px solid var(--line); padding-top: 14px; }
