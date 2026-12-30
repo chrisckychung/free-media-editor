@@ -42,3 +42,9 @@ License text: https://chrisckychung.github.io/free-media-editor/models/MODNet-LI
 
 ONNX Runtime Web 1.31.1 · Copyright (c) Microsoft Corporation · MIT License
 https://github.com/microsoft/onnxruntime
+
+@mediabunny/mp3-encoder 1.66.8 · Copyright (c) 2026-present, Vanilagy and contributors · MPL 2.0
+Includes a WebAssembly build of LAME (GNU LGPL). Loaded only when saving MP3.
+Unmodified package with source and licenses, free of charge:
+https://chrisckychung.github.io/free-media-editor/mediabunny-mp3-encoder-1.66.8.tgz
+LAME source: https://lame.sourceforge.io/

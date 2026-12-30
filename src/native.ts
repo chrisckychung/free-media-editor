@@ -10,10 +10,15 @@ import {
 	CanvasSource,
 	canEncodeVideo,
 	canEncodeAudio,
-	AudioBufferSink,
+	WavOutputFormat,
+	Mp3OutputFormat,
 	AudioBufferSource,
 } from "mediabunny";
 import { GifWriter } from "omggif";
+import { reduce } from "./gif";
+import { mixDown } from "./sound";
+import { drawTurned, turnedSize, whole } from "./turn";
+export type Mark = { kind: string; text: string; logo: ImageBitmap | null; pos: string; scale: number; opacity: number; color: string };
 import { block, wrap, outlined } from "./draw";
 import { FONT } from "./font";
 export type Mask = { x: number; y: number; w: number; h: number; s: number; e: number };
@@ -72,6 +77,21 @@ export function drawMasks(
 		}
 	}
 }
+/** 영상 내내 떠 있는 이름이나 로고 */
+export function drawMark(g: CanvasRenderingContext2D, m: Mark | null, W: number, H: number) {
+	if (!m || (m.kind === "로고" ? !m.logo : m.kind !== "글자" || !m.text.trim())) return;
+	const base = Math.min(W, H), pad = base * 0.035;
+	g.save();
+	g.globalAlpha = m.opacity / 100;
+	let w: number, h: number;
+	if (m.kind === "로고") { w = (W * m.scale * 2.6) / 100; h = (m.logo!.height * w) / m.logo!.width; }
+	else { h = (base * m.scale) / 100; g.font = "bold " + h + "px " + FONT; w = g.measureText(m.text).width; }
+	const [vy, vx] = m.pos.split(" "), x = vx === "왼쪽" ? pad : W - pad - w, y = vy === "위" ? pad : H - pad - h;
+	if (m.kind === "로고") g.drawImage(m.logo!, x, y, w, h);
+	else { g.textBaseline = "top"; g.shadowColor = "#000b"; g.shadowBlur = h * 0.2; g.fillStyle = m.color; g.fillText(m.text, x, y); }
+	g.restore();
+}
+export const spin = (o) => ({ ...whole(), rot: o.rot || 0, flip: !!o.flip });
 export function drawCaptions(g: CanvasRenderingContext2D, list: Caption[], time: number, w: number, h: number) {
 	for (const c of list) {
 		if (!c.text.trim() || !within(c, time)) continue;
@@ -103,8 +123,7 @@ async function inspect(input: Input, o) {
 		);
 	const first = await track.getFirstTimestamp(),
 		duration = (await track.computeDuration()) - first;
-	const W = await track.getDisplayWidth(),
-		H = await track.getDisplayHeight();
+	const [W, H] = turnedSize(await track.getDisplayWidth(), await track.getDisplayHeight(), spin(o));
 	if (
 		!Number.isFinite(duration) ||
 		duration <= 0 ||
@@ -159,8 +178,9 @@ async function inspect(input: Input, o) {
 		throw Error(gif ? "움짤이 너무 큽니다. 구간을 짧게 하거나 크기를 줄여 주세요." : "영상이 너무 깁니다. 구간을 줄여 주세요.");
 	const audioTrack =
 		movie && !o.mute ? await input.getPrimaryAudioTrack() : null;
+	const music = !!o.music && movie, sound = !!audioTrack || music;
 	if (o.targetMB && movie) {
-		const room = (o.targetMB * 8388608 * 0.94) / seconds - (audioTrack ? 128000 : 0);
+		const room = (o.targetMB * 8388608 * 0.94) / seconds - (sound ? 128000 : 0);
 		if (room < 120000) throw Error("이 길이는 " + o.targetMB + "MB까지 줄일 수 없습니다. 구간을 자르거나 목표를 늘려 주세요.");
 		o = { ...o, bitrate: Math.min(room * (o.trim || 1), 40000000) };
 	}
@@ -175,12 +195,12 @@ async function inspect(input: Input, o) {
 		throw Error(
 			"이 기기에서는 이 크기로 저장할 수 없습니다. 크기를 줄이거나 다른 형식을 골라 주세요.",
 		);
-	if (audioTrack && (!codecs?.audio || !(await audioTrack.canDecode())))
+	if (sound && (!codecs?.audio || (audioTrack && !(await audioTrack.canDecode()))))
 		throw Error(
 			"이 영상의 소리는 이 기기에서 처리할 수 없습니다. ‘소리 없애기’를 켜 주세요.",
 		);
 	const summary =
-		o.format === "mp4" && audioTrack && codecs?.audio === "opus"
+		o.format === "mp4" && sound && codecs?.audio === "opus"
 			? "이 브라우저에서 만든 MP4는 일부 앱에서 소리가 나지 않을 수 있습니다."
 			: "";
 	return {
@@ -199,6 +219,7 @@ async function inspect(input: Input, o) {
 		fps,
 		bitrate,
 		audioTrack,
+		sound,
 		codecs,
 		summary,
 	};
@@ -216,35 +237,8 @@ function paint(
 	g.fillRect(0, 0, w, h);
 	g.drawImage(source, cx, cy, cw, ch, 0, 0, w, h);
 	drawMasks(g, source, o.masks, o.maskKind, t, p, tile);
+	drawMark(g, o.mark, w, h);
 	drawCaptions(g, o.captions, t, w, h);
-}
-function gifFrame(g: CanvasRenderingContext2D) {
-	const { width, height } = g.canvas,
-		data = g.getImageData(0, 0, width, height).data;
-	const pixels = new Uint8Array(width * height),
-		palette: number[] = [],
-		map = new Map<number, number>();
-	for (let i = 0; i < pixels.length; i++) {
-		const j = 4 * i,
-			r = data[j],
-			green = data[j + 1],
-			b = data[j + 2];
-		const key =
-			r + green + b === 0
-				? -1
-				: 1 +
-					Math.floor((r * 6) / 256) * 42 +
-					Math.floor((green * 7) / 256) * 6 +
-					Math.floor((b * 6) / 256);
-		if (!map.has(key)) {
-			map.set(key, palette.length);
-			palette.push((r << 16) | (green << 8) | b);
-		}
-		pixels[i] = map.get(key)!;
-	}
-	while (palette.length < 2 || palette.length & (palette.length - 1))
-		palette.push(0);
-	return { pixels, palette };
 }
 export async function convert(
 	file: File,
@@ -265,7 +259,8 @@ export async function convert(
 		signal.throwIfAborted();
 		const p = await inspect(input, o);
 		signal.throwIfAborted();
-		const { w, h, count, fps, first, track, seconds, codecs, audioTrack } = p;
+		const { w, h, count, fps, first, track, seconds, codecs, audioTrack, sound } = p;
+		const turn = spin(o), turned = turn.rot || turn.flip ? document.createElement("canvas") : null, tg = turned?.getContext("2d");
 		const canvas = document.createElement("canvas"),
 			tile = document.createElement("canvas");
 		canvas.width = w;
@@ -292,7 +287,7 @@ export async function convert(
 				bitrate: p.bitrate,
 			});
 			output.addVideoTrack(video);
-			if (audioTrack && codecs.audio) {
+			if (sound && codecs.audio) {
 				audio = new AudioBufferSource({ codec: codecs.audio, bitrate: 128000 });
 				output.addAudioTrack(audio);
 			}
@@ -316,11 +311,18 @@ export async function convert(
 			if (!frame) throw Error("이 장면을 읽지 못했습니다.");
 			const t = png ? 0 : i / fps,
 				duration = Math.min(1 / fps, seconds - t);
-			paint(g, frame.canvas, p, o, png ? p.times[i] : o.start + t * o.speed, tile);
+			let pic: CanvasImageSource = frame.canvas;
+			if (turned && tg) {
+				const [a, b] = turnedSize(frame.canvas.width, frame.canvas.height, turn);
+				if (turned.width !== a || turned.height !== b) { turned.width = a; turned.height = b; }
+				drawTurned(tg, frame.canvas, frame.canvas.width, frame.canvas.height, turn);
+				pic = turned;
+			}
+			paint(g, pic, p, o, png ? p.times[i] : o.start + t * o.speed, tile);
 			if (video) await video.add(t, duration);
 			else if (gif) {
-				const { pixels, palette } = gifFrame(g);
-				gif.addFrame(0, 0, w, h, pixels, {
+				const { pixels, palette } = reduce(g.getImageData(0, 0, w, h).data);
+				gif.addFrame(0, 0, w, h, pixels as any, {
 					palette,
 					delay: Math.max(
 						1,
@@ -345,56 +347,8 @@ export async function convert(
 		}
 		if (i !== count) throw Error("영상 일부를 읽지 못했습니다. 다른 구간으로 해 보세요.");
 		video?.close();
-		if (audio && audioTrack) {
-			const start = first + o.start,
-				stop = first + p.end;
-			let cursor = 0;
-			const push = async (end: number, buffer?: AudioBuffer, timestamp = 0) => {
-				while (cursor < end) {
-					signal.throwIfAborted();
-					const length = Math.min(end - cursor, 48000);
-					const chunk = new AudioBuffer({
-						numberOfChannels: 2,
-						length,
-						sampleRate: 48000,
-					});
-					if (buffer)
-						for (let c = 0; c < 2; c++) {
-							const a = buffer.getChannelData(
-									Math.min(c, buffer.numberOfChannels - 1),
-								),
-								b = chunk.getChannelData(c);
-							for (let j = 0; j < length; j++) {
-								const k = Math.max(
-										0,
-										Math.min(
-											a.length - 1,
-											(start + ((cursor + j) * o.speed) / 48000 - timestamp) *
-												buffer.sampleRate,
-										),
-									),
-									l = Math.floor(k);
-								b[j] =
-									a[l] + (a[Math.min(l + 1, a.length - 1)] - a[l]) * (k - l);
-							}
-						}
-					await audio!.add(chunk);
-					cursor += length;
-					progress(0.75 + (0.23 * cursor) / (seconds * 48000));
-				}
-			};
-			for await (const { buffer, timestamp, duration } of new AudioBufferSink(
-				audioTrack,
-			).buffers(start, stop)) {
-				const left = Math.round(((timestamp - start) * 48000) / o.speed),
-					right = Math.round(
-						((Math.min(stop, timestamp + duration) - start) * 48000) / o.speed,
-					);
-				if (right <= cursor) continue;
-				await push(left);
-				await push(right, buffer, timestamp);
-			}
-			await push(Math.round(seconds * 48000));
+		if (audio) {
+			await mixDown(audioTrack, { start: first + o.start, stop: first + p.end, speed: o.speed, seconds, own: o.own, music: o.music, musicVolume: o.musicVolume }, (b) => audio!.add(b), signal, (n) => progress(0.75 + 0.23 * n));
 			audio.close();
 		}
 		signal.throwIfAborted();
@@ -429,5 +383,85 @@ export async function convert(
 	} finally {
 		signal.removeEventListener("abort", abort);
 		abort();
+	}
+}
+
+export const SOUND: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav" };
+/** 소리만 파일로 뽑는다 */
+export async function extract(file: File, o, signal: AbortSignal, progress: (n: number) => void) {
+	const input = open(file);
+	let output: Output | undefined, done = false;
+	try {
+		const track = o.mute ? null : await input.getPrimaryAudioTrack();
+		if (!track && !o.music) throw Error("이 영상에는 소리가 없습니다.");
+		if (track && !(await track.canDecode())) throw Error("이 영상의 소리는 이 기기에서 읽을 수 없습니다.");
+		if (o.format === "mp3" && !(await canEncodeAudio("mp3", audioParams))) (await import("@mediabunny/mp3-encoder")).registerMp3Encoder();
+		if (o.format === "m4a" && !(await canEncodeAudio("aac", audioParams))) throw Error("이 브라우저에서는 M4A로 저장할 수 없습니다. MP3를 골라 주세요.");
+		const v = await input.getPrimaryVideoTrack(), first = v ? await v.getFirstTimestamp() : 0, target = new BufferTarget();
+		const end = o.end || (v ? (await v.computeDuration()) - first : await input.computeDuration());
+		output = new Output({ target, format: o.format === "mp3" ? new Mp3OutputFormat() : o.format === "wav" ? new WavOutputFormat() : new Mp4OutputFormat() });
+		const a = new AudioBufferSource(o.format === "wav" ? { codec: "pcm-s16" } : { codec: o.format === "mp3" ? "mp3" : "aac", bitrate: 192000 });
+		output.addAudioTrack(a);
+		await output.start();
+		await mixDown(track, { start: first + o.start, stop: first + end, speed: o.speed, seconds: (end - o.start) / o.speed, own: o.own, music: o.music, musicVolume: o.musicVolume }, (b) => a.add(b), signal, progress);
+		a.close();
+		await output.finalize();
+		done = true;
+		return { files: [new File([target.buffer!], "sound." + o.format, { type: SOUND[o.format] })], summary: "" };
+	} finally {
+		input.dispose();
+		if (output && !done) void output.cancel().catch(() => {});
+	}
+}
+/** 여러 영상을 순서대로 하나로 잇는다 */
+export async function concat(files: File[], w: number, h: number, signal: AbortSignal, progress: (n: number) => void) {
+	const fps = 30, cap = await capabilities("mp4", w, h, w * h * 6), format = cap.video ? "mp4" : "webm", codecs = cap.video ? cap : await capabilities("webm", w, h, w * h * 6);
+	if (!codecs.video) throw Error("이 기기에서는 이 크기로 합칠 수 없습니다. 더 작은 크기를 골라 주세요.");
+	const inputs = files.map(open), target = new BufferTarget(), canvas = document.createElement("canvas");
+	canvas.width = w; canvas.height = h;
+	const g = canvas.getContext("2d")!, output = new Output({ target, format: format === "mp4" ? new Mp4OutputFormat() : new WebMOutputFormat() });
+	let done = false;
+	try {
+		const clips: { video: any; audio: any; first: number; count: number }[] = [];
+		for (const [i, input] of inputs.entries()) {
+			signal.throwIfAborted();
+			const video = await input.getPrimaryVideoTrack();
+			if (!video || !(await video.canDecode())) throw Error(files[i].name + " 파일은 이 기기에서 열 수 없습니다.");
+			const first = await video.getFirstTimestamp(), audio = await input.getPrimaryAudioTrack();
+			if (audio && !(await audio.canDecode())) throw Error(files[i].name + "의 소리를 이 기기에서 읽을 수 없습니다.");
+			clips.push({ video, audio, first, count: Math.max(1, Math.round(((await video.computeDuration()) - first) * fps)) });
+		}
+		const all = clips.reduce((n, c) => n + c.count, 0), loud = clips.some((c) => c.audio) && codecs.audio;
+		if (all > 108000) throw Error("합친 길이가 너무 깁니다. 영상 수를 줄여 주세요.");
+		const v = new CanvasSource(canvas, { codec: codecs.video, bitrate: Math.min(24000000, Math.max(2000000, w * h * 6)) }), a = loud ? new AudioBufferSource({ codec: codecs.audio!, bitrate: 160000 }) : null;
+		output.addVideoTrack(v, { frameRate: fps });
+		if (a) output.addAudioTrack(a);
+		await output.start();
+		let n = 0;
+		for (const c of clips) {
+			const sink = new CanvasSink(c.video, { poolSize: 2 });
+			const stamps = function* () { for (let i = 0; i < c.count; i++) yield c.first + i / fps; };
+			for await (const f of sink.canvasesAtTimestamps(stamps())) {
+				signal.throwIfAborted();
+				if (f) {
+					const s = f.canvas, k = Math.min(w / s.width, h / s.height);
+					g.fillStyle = "#000";
+					g.fillRect(0, 0, w, h);
+					g.drawImage(s, (w - s.width * k) / 2, (h - s.height * k) / 2, s.width * k, s.height * k);
+				}
+				await v.add(n / fps, 1 / fps);
+				progress((++n / all) * 0.85);
+				if (n % 12 === 0) await new Promise((ok) => setTimeout(ok, 0));
+			}
+			if (a) await mixDown(c.audio, { start: c.first, stop: c.first + c.count / fps, speed: 1, seconds: c.count / fps, own: 1, music: null, musicVolume: 0 }, (b) => a.add(b), signal, () => {});
+		}
+		v.close();
+		a?.close();
+		await output.finalize();
+		done = true;
+		return new File([target.buffer!], "이어붙인_영상." + format, { type: "video/" + format });
+	} finally {
+		inputs.forEach((i) => i.dispose());
+		if (!done) void output.cancel().catch(() => {});
 	}
 }

@@ -2,9 +2,13 @@ import { $, esc, msg, size, button, choose, input, pickFiles, handoff, remember,
 import { drawLayers, COVER, type Layer } from "./draw";
 import { checkImage } from "./validation";
 import { FONT } from "./font";
+import { cropEditor, cropPanel } from "./crop";
+import { type Crop } from "./turn";
 import { cutEditor, cutPanel, finish, prepare, type Cut } from "./cutout";
 export const modes: Record<string, [string, string]> = {
 	size: ["크기 맞추기", "여러 장을 한 번에 같은 크기로 맞춥니다."],
+	crop: ["자르기·돌리기", "노란 네모의 모서리나 변을 끌어 남길 부분을 정합니다. 네모 안쪽을 끌면 자리가 옮겨집니다."],
+	tone: ["밝기·색", "어두운 사진을 밝게 하거나 색을 고칩니다. 고른 사진 모두에 똑같이 적용됩니다."],
 	mask: ["가리기", "전화번호나 주문번호 위를 끌어서 덮습니다. 꼭 숨겨야 하는 정보는 ‘검게 가리기’가 안전합니다."],
 	bg: ["배경 지우기", "사람이나 그림만 남기고 배경을 투명하게 하거나 한 가지 색으로 바꿉니다. 증명사진 크기로도 자를 수 있습니다."],
 	deco: ["화살표·번호", "도구를 고르고 사진 위를 끌거나 누르세요. 번호와 글자는 한 번 누르면 놓입니다."],
@@ -12,30 +16,36 @@ export const modes: Record<string, [string, string]> = {
 	collage: ["콜라주", "여러 장을 한 장으로 모읍니다."],
 	thumb: ["썸네일", "사진 위에 제목을 얹습니다."],
 	mark: ["워터마크", "블로그 이름이나 로고를 모든 사진에 한 번에 넣습니다."],
-	split: ["길게 나누기", "세로로 긴 캡처를 여러 장으로 나눕니다."],
+	split: ["나누기·붙이기", "긴 캡처를 여러 장으로 나누거나, 여러 장을 세로로 길게 붙입니다."],
+	gif: ["사진 움짤", "사진 여러 장이 차례로 넘어가는 GIF를 만듭니다."],
+	pdf: ["PDF로 묶기", "사진 여러 장을 PDF 파일 하나로 묶습니다. 사진 한 장이 한 쪽이 됩니다."],
 	exif: ["촬영 정보 지우기", "사진 속에 숨어 있는 촬영 위치, 기기 이름, 촬영 시각을 지웁니다."],
 };
-type Item = { file: File; url: string; layers: Layer[]; undo: Layer[][]; cut?: Cut };
+type Item = { file: File; url: string; layers: Layer[]; undo: Layer[][]; cut?: Cut; crop?: Crop; over?: number };
 let items: Item[] = [], active = 0, mode = "size", logo: File | null = null, results: File[] = [], links: string[] = [];
 let worker: Worker | null = null, job = 0, timer: ReturnType<typeof setTimeout>;
 const base = {
 	common: { format: "auto", quality: 0.88, target: 0, bg: "#ffffff" },
 	size: { w: 1200, h: 800, fit: "cut", up: true, clear: false },
-	bg: { kind: "사람", bg: "투명", size: "원본", tol: 1 },
+	bg: { kind: "사람", bg: "투명", size: "원본", tol: 1, line: "없음", lineColor: "#ffffff", sheet: false },
+	tone: { auto: true, bright: 0, contrast: 0, color: 0, warm: 0 },
+	gif: { width: 480, each: 1, fade: false, shape: 0, cover: true },
+	pdf: { page: "A4", margin: true },
 	deco: { frame: "없음" },
 	compare: { dir: "좌우", left: "전", right: "후", gap: 12, width: 1200 },
 	collage: { cols: 0, ratio: 1, gap: 12, width: 1200 },
 	thumb: { w: 1200, h: 800, title: "", pos: "아래", scale: 11, color: "#ffffff", back: "띠" },
 	mark: { kind: "글자", text: "", pos: "아래 오른쪽", scale: 5, opacity: 80, color: "#ffffff" },
-	split: { by: "장수", count: 3, height: 1500 },
+	split: { job: "나누기", by: "장수", count: 3, height: 1500, find: true, top: 0, bottom: 0 },
 };
 const saved = remember("image") || {};
 const S: any = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, { ...v, ...(saved[k] || {}) }]));
 S.thumb.title = "";
 const pen = { type: "검게 가리기", deco: "화살표", color: "#e02d1b", thick: 1, text: "", zoom: 1, pan: false };
 const editing = () => mode === "mask" || mode === "deco";
-const group = () => mode === "compare" || mode === "collage";
-const auto = () => !editing() && mode !== "bg" && items.length <= 6;
+const joining = () => mode === "split" && S.split.job === "붙이기";
+const group = () => ["compare", "collage", "gif", "pdf"].includes(mode) || joining();
+const auto = () => !editing() && mode !== "bg" && mode !== "crop" && items.length <= 6;
 export default function images(p: HTMLElement, sub: string) {
 	let fresh = false, repaint = () => {}, waiting = false;
 	const stamp = stamps, hold = (b: boolean) => { waiting = b; const m = $(".done .main", p); if (m) m.disabled = b; };
@@ -75,6 +85,7 @@ export default function images(p: HTMLElement, sub: string) {
 		const no = !items.length ? "사진을 먼저 골라 주세요."
 			: mode === "compare" && items.length !== 2 ? "전후 비교는 사진 두 장으로 만듭니다. 지금 " + items.length + "장입니다."
 			: mode === "collage" && items.length < 2 ? "콜라주는 사진이 두 장 이상 필요합니다."
+			: (mode === "gif" || joining()) && items.length < 2 ? "사진이 두 장 이상 필요합니다."
 			: mode === "mark" && S.mark.kind === "글자" && !S.mark.text.trim() ? "넣을 이름을 적어 주세요."
 			: mode === "mark" && S.mark.kind === "로고" && !logo ? "로고 그림을 골라 주세요."
 			: mode === "thumb" && !S.thumb.title.trim() ? "제목을 적어 주세요." : "";
@@ -105,7 +116,8 @@ export default function images(p: HTMLElement, sub: string) {
 		});
 		strip();
 		panel();
-		if (mode === "bg" && items.length) {
+		if (mode === "crop" && items.length) repaint = cropEditor($(".stage", p), items[active], changed);
+		else if (mode === "bg" && items.length) {
 			// 다른 도구에서 표시를 바꿨으면 처음부터 다시 지운다
 			const it = items[active], key = JSON.stringify(it.layers);
 			if (stamp.get(it) !== key) it.cut = undefined;
@@ -209,8 +221,25 @@ export default function images(p: HTMLElement, sub: string) {
 			c.append(pick("자리", [["왼쪽 위", "위 왼쪽"], ["오른쪽 위", "위 오른쪽"], ["한가운데", "가운데 가운데"], ["왼쪽 아래", "아래 왼쪽"], ["오른쪽 아래", "아래 오른쪽"]], "pos"), pick("크기", [["작게", 3], ["보통", 5], ["크게", 8]], "scale"), pick("진하기", [["연하게", 40], ["보통", 80], ["진하게", 100]], "opacity"));
 		}
 		if (mode === "split") {
-			c.append(pick("나누는 기준", ["장수", "높이"], "by", true));
-			c.append(o.by === "장수" ? num("몇 장으로", "count", 2, 100) : num("한 장 높이", "height", 50, 10000, "px"));
+			c.append(pick("할 일", ["나누기", "붙이기"], "job", true));
+			if (o.job === "붙이기") {
+				c.append(input("겹친 부분 자동으로 찾기", "checkbox", o.find, (v) => { o.find = v; items.forEach((t) => { t.over = undefined; }); again(); }), num("둘째 장부터 위쪽 잘라내기", "top", 0, 2000, "px"), num("마지막 장 빼고 아래쪽 잘라내기", "bottom", 0, 2000, "px"));
+				c.insertAdjacentHTML("beforeend", "<p class=note>휴대폰 캡처는 위쪽 시계 줄이나 아래쪽 메뉴 줄이 끼어들 수 있습니다. 그 높이만큼 잘라내면 겹친 부분도 더 잘 찾습니다. 자동으로 찾은 값이 틀리면 결과 아래에서 직접 고치세요.</p>");
+			} else c.append(pick("나누는 기준", ["장수", "높이"], "by", true));
+			if (o.job === "나누기") c.append(o.by === "장수" ? num("몇 장으로", "count", 2, 100) : num("한 장 높이", "height", 50, 10000, "px"));
+		}
+		if (mode === "crop" && items.length) cropPanel(c, items[active], items, () => render(), () => { changed(); repaint(); });
+		if (mode === "tone") {
+			const slide = (l: string, k: string) => input(l, "range", o[k], (v) => { o[k] = Number(v); changed(); }, { min: -50, max: 50, step: 1 });
+			c.append(input("자동으로 맞추기", "checkbox", o.auto, (v) => { o.auto = v; changed(); }), slide("밝기", "bright"), slide("대비", "contrast"), slide("색 진하기", "color"), slide("차갑게 ↔ 따뜻하게", "warm"), button("모두 0으로", () => { Object.assign(o, { auto: false, bright: 0, contrast: 0, color: 0, warm: 0 }); again(); }));
+		}
+		if (mode === "gif") {
+			c.append(pick("한 장이 머무는 시간", [["0.2초", 0.2], ["0.5초", 0.5], ["1초", 1], ["2초", 2]], "each"), pick("넘어가는 모습", [["바로", false], ["서서히", true]], "fade"), pick("가로", [["320", 320], ["480", 480], ["640", 640], ["800", 800]], "width"), pick("모양", [["첫 사진대로", 0], ["정사각", 1], ["가로 3:2", 1.5], ["세로 3:4", 0.75]], "shape"), pick("모양이 다른 사진은", [["꽉 채워 자르기", true], ["빈칸 넣기", false]], "cover"));
+			c.insertAdjacentHTML("beforeend", "<p class=note>GIF는 색을 256개까지만 쓸 수 있어 사진은 색이 조금 거칠어집니다. 캐릭터 그림은 거의 티가 나지 않습니다.</p>");
+		}
+		if (mode === "pdf") {
+			c.append(pick("종이", ["A4", "사진 크기"], "page", true));
+			if (o.page === "A4") c.append(input("둘레에 여백 두기", "checkbox", o.margin, (v) => { o.margin = v; changed(); }));
 		}
 		if (mode === "bg") cutPanel(c, items[active], o, touched, () => { fresh = true; render(); }, () => render());
 		if (editing() && items.length) toolbox(c);
@@ -402,10 +431,10 @@ export default function images(p: HTMLElement, sub: string) {
 			if (waiting) hold(true);
 			return;
 		}
-		const many = results.length > 1, name = { size: "크기", bg: "배경", mask: "가림", deco: "표시", compare: "전후비교", collage: "콜라주", thumb: "썸네일", mark: "워터마크", split: "나눔", exif: "정보지움" }[mode];
-		d.append(button(many ? results.length + "장 ZIP으로 저장" : "사진 저장", () => (many ? zip(results, name + "_" + results.length + "장.zip") : download(results[0].name, results[0])), "main"));
+		const many = results.length > 1, name = { size: "크기", crop: "자름", tone: "보정", gif: "움짤", pdf: "PDF", bg: "배경", mask: "가림", deco: "표시", compare: "전후비교", collage: "콜라주", thumb: "썸네일", mark: "워터마크", split: "나눔", exif: "정보지움" }[mode];
+		d.append(button(many ? results.length + "장 ZIP으로 저장" : mode === "pdf" ? "PDF 저장" : mode === "gif" ? "움짤 저장" : "사진 저장", () => (many ? zip(results, name + "_" + results.length + "장.zip") : download(results[0].name, results[0])), "main"));
 		if (canShare(results)) d.append(button("사진 앱으로 보내기·공유", () => share(results)));
-		d.append(button("이 결과로 이어서 편집", () => {
+		if (mode !== "pdf" && mode !== "gif") d.append(button("이 결과로 이어서 편집", () => {
 			const next = results;
 			items.forEach((t) => URL.revokeObjectURL(t.url));
 			items = [];
@@ -419,9 +448,16 @@ export default function images(p: HTMLElement, sub: string) {
 		for (const [i, f] of results.entries()) {
 			const u = URL.createObjectURL(f), fig = document.createElement("figure");
 			links.push(u);
-			fig.innerHTML = "<img src='" + u + "' alt='완성한 사진 " + (i + 1) + "'><figcaption>" + esc(info[i] + " · " + size(f.size)) + "</figcaption>";
+			if (f.type === "application/pdf") fig.innerHTML = "<figcaption><span>PDF " + esc(info[i] + " · " + size(f.size)) + "</span></figcaption>";
+			else fig.innerHTML = "<img src='" + u + "' alt='완성한 사진 " + (i + 1) + "'><figcaption>" + esc(info[i] + " · " + size(f.size)) + "</figcaption>";
 			if (many) $("figcaption", fig).append(button("저장", () => download(f.name, f)));
 			out.append(fig);
+		}
+		if (joining()) {
+			const row = document.createElement("div");
+			row.className = "panel";
+			joins.forEach((k, i) => { if (i) row.append(input(i + "번과 " + (i + 1) + "번 겹침 (px)", "number", k, (v) => { items[i].over = v; clearTimeout(timer); timer = setTimeout(() => run(), 900); }, { min: 0, max: 20000, step: 1, inputmode: "numeric" })); });
+			out.append(row);
 		}
 		if (tail) out.insertAdjacentHTML("afterbegin", "<p class=note>" + esc(tail) + "</p>");
 	}
@@ -437,8 +473,10 @@ export default function images(p: HTMLElement, sub: string) {
 				await prepare(t, S.bg, say);
 				if (id !== job) return;
 				const f = await finish(t, S.bg, q.format !== "auto" ? q.format : t.file.type === "image/png" ? "png" : "jpeg", q.quality);
-				done.push(f.file);
-				info.push(f.w + "×" + f.h + (S.bg.bg === "투명" ? " · 투명" : ""));
+				for (const x of f) {
+					done.push(x.file);
+					info.push(x.w + "×" + x.h + (x.file.type === "image/png" && S.bg.bg === "투명" ? " · 투명" : ""));
+				}
 			} catch (e) { bad.push(t.file.name + ": " + plain(e)); }
 			if (id !== job) return;
 			const bar = $(".done progress", p);
@@ -468,25 +506,27 @@ export default function images(p: HTMLElement, sub: string) {
 				w.terminate();
 				worker = null;
 				results = unique(done);
-				tail = (bad.length ? "만들지 못한 사진: " + bad.join(" / ") + " " : "") + (mode === "exif" && done.length ? (found.size ? "찾아서 지운 정보: " + [...found].join(", ") : "숨은 촬영 정보는 없었습니다.") : "");
+				const lost = joining() && S.split.find && joins.some((k, n) => n && !k && items[n].over === undefined);
+				tail = (lost ? "겹친 부분을 못 찾은 곳은 그대로 이어 붙였습니다. 아래 숫자로 맞춰 주세요. " : "") + (bad.length ? "만들지 못한 사진: " + bad.join(" / ") + " " : "") + (mode === "exif" && done.length ? (found.size ? "찾아서 지운 정보: " + [...found].join(", ") : "숨은 촬영 정보는 없었습니다.") : "");
 				show("");
 				if (!results.length && tail) $(".out", p).innerHTML = "<p class=note>" + esc(tail) + "</p>";
 				return;
 			}
 			const t = jobs[i];
-			w.postMessage({ id, mode, logo: mode === "mark" ? logo : null, items: t.map((x) => ({ file: x.file, layers: x.layers })), o: { ...S.common, ...(S[mode] || {}), format: type(t[0].file) } });
+			w.postMessage({ id, mode, logo: mode === "mark" ? logo : null, items: t.map((x) => ({ file: x.file, layers: x.layers, crop: x.crop, over: x.over })), o: { ...S.common, ...(S[mode] || {}), format: type(t[0].file) } });
 		};
 		w.onmessage = ({ data }) => {
 			if (data.id !== job) return;
 			const f0 = jobs[i][0].file;
 			if (data.error) bad.push((group() ? "" : f0.name + ": ") + data.error);
 			else {
+				joins = data.joins;
 				data.found.forEach((x: string) => found.add(x));
 				data.out.forEach((r: any, j: number) => {
-					const ext = r.b.type === "image/jpeg" ? "jpg" : r.b.type.slice(6);
-					const n = (mode === "compare" ? "전후비교" : mode === "collage" ? "콜라주" : stem(f0.name)) + (data.out.length > 1 ? "_" + String(j + 1).padStart(2, "0") : "") + "." + ext;
+					const ext = r.b.type === "image/jpeg" ? "jpg" : r.b.type.split("/")[1];
+					const n = (mode === "compare" ? "전후비교" : mode === "collage" ? "콜라주" : mode === "gif" ? "사진움짤" : mode === "pdf" ? "사진묶음" : joining() ? "이어붙임" : stem(f0.name)) + (data.out.length > 1 ? "_" + String(j + 1).padStart(2, "0") : "") + "." + ext;
 					done.push(new File([r.b], n, { type: r.b.type }));
-					info.push(r.w + "×" + r.h + (r.over ? " · 목표 용량보다 큼" : ""));
+					info.push(r.pages ? r.pages + "쪽" : r.w + "×" + r.h + (r.over ? " · 목표 용량보다 큼" : ""));
 				});
 			}
 			i++;
@@ -500,5 +540,5 @@ export default function images(p: HTMLElement, sub: string) {
 	p.ondragover = (e) => e.preventDefault();
 	p.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer?.files.length) add([...e.dataTransfer.files]); };
 }
-let info: string[] = [], tail = "";
+let info: string[] = [], tail = "", joins: number[] = [];
 const stamps = new WeakMap<object, string>();

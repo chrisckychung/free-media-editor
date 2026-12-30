@@ -2,6 +2,10 @@ import exifr from "exifr";
 import { checkImage } from "./validation";
 import { drawLayers, outlined, light, wrap } from "./draw";
 import { FONT } from "./font";
+import { drawTurned, turnedSize, whole } from "./turn";
+import { reduce } from "./gif";
+import { pdf } from "./pdf";
+import { GifWriter } from "omggif";
 function canvas(w: number, h: number) {
 	w = Math.max(1, Math.round(w));
 	h = Math.max(1, Math.round(h));
@@ -97,6 +101,59 @@ function label(g: any, text: string, x: number, y: number, size: number) {
 	g.fillStyle = "#fff";
 	g.fillText(text, x + size * 0.55, y + h / 2 + size * 0.05);
 }
+/** 밝기, 대비, 선명함, 색온도. 자동은 사진마다 가장 어두운 곳과 밝은 곳을 찾아 펼친다 */
+function tone(c: OffscreenCanvas, o: any) {
+	const g = ctx(c), im = g.getImageData(0, 0, c.width, c.height), d = im.data as Uint8ClampedArray;
+	let lo = 0, hi = 255, gamma = 1;
+	if (o.auto) {
+		const hist = new Uint32Array(256);
+		let n = 0, sum = 0;
+		for (let i = 0; i < d.length; i += 16) { const v = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; hist[v]++; n++; }
+		for (let a = 0; lo < 90 && (a += hist[lo]) < n * 0.004; lo++);
+		for (let a = 0; hi > 165 && (a += hist[hi]) < n * 0.004; hi--);
+		for (let v = 0; v < 256; v++) sum += Math.min(1, Math.max(0, (v - lo) / (hi - lo))) * hist[v];
+		gamma = Math.min(1.15, Math.max(0.6, Math.log(0.48) / Math.log(Math.min(0.95, Math.max(0.05, sum / n)))));
+	}
+	const k = 1 + o.contrast / 100, lift = o.bright / 100, table = new Float32Array(256);
+	for (let v = 0; v < 256; v++) {
+		let x = Math.min(1, Math.max(0, (v - lo) / (hi - lo))) ** gamma;
+		x = lift >= 0 ? 1 - (1 - x) ** (1 + lift * 1.6) : x ** (1 - lift * 1.6);
+		table[v] = ((x - 0.5) * k + 0.5) * 255;
+	}
+	const sat = 1 + o.color / 100 + (o.auto ? 0.08 : 0), warm = o.warm * 0.5;
+	for (let i = 0; i < d.length; i += 4) {
+		const R = table[d[i]] + warm, G = table[d[i + 1]] + warm * 0.15, B = table[d[i + 2]] - warm, y = R * 0.299 + G * 0.587 + B * 0.114;
+		d[i] = y + (R - y) * sat;
+		d[i + 1] = y + (G - y) * sat;
+		d[i + 2] = y + (B - y) * sat;
+	}
+	g.putImageData(im, 0, 0);
+	return c;
+}
+/** 위 그림의 아래쪽과 아래 그림의 위쪽이 겹치는 높이를 찾는다. 못 찾으면 0 */
+function overlap(a: OffscreenCanvas, b: OffscreenCanvas) {
+	const w = 48, rows = (c: OffscreenCanvas) => {
+		const s = new OffscreenCanvas(w, c.height), g = s.getContext("2d")!;
+		g.drawImage(c, 0, 0, w, c.height);
+		const d = g.getImageData(0, 0, w, c.height).data, out = new Float32Array(w * c.height);
+		for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+		return out;
+	};
+	const A = rows(a), B = rows(b), max = Math.min(a.height, b.height) - 1;
+	let best = 0, low = 3.5;
+	for (let k = max; k >= 24; k--) {
+		const step = Math.max(1, Math.floor(k / 90));
+		let sum = 0, n = 0, vary = 0;
+		for (let y = 0; y < k; y += step) {
+			const p = (a.height - k + y) * w, q = y * w;
+			for (let x = 0; x < w; x += 2) { sum += Math.abs(A[p + x] - B[q + x]); if (x > 1) vary += Math.abs(B[q + x] - B[q + x - 2]); n++; }
+			if (sum > low * 90 * 24 * 1.5) break;
+		}
+		const m = sum / n;
+		if (vary / n > 0.4 && m < low - 0.05) { low = m; best = k; }
+	}
+	return best;
+}
 async function encode(c: OffscreenCanvas, o: any) {
 	const type = "image/" + o.format;
 	if (o.format === "jpeg") {
@@ -114,7 +171,7 @@ async function encode(c: OffscreenCanvas, o: any) {
 	}
 	return { b, w: c.width, h: c.height, over: o.target > 0 && b.size > o.target * 1024 };
 }
-self.onmessage = async ({ data: { id, items, mode, o, logo } }) => {
+self.onmessage = async ({ data: { id, items, mode, o, logo } }: any) => {
 	try {
 		const out: any[] = [], found: string[] = [];
 		const src: OffscreenCanvas[] = [];
@@ -123,7 +180,7 @@ self.onmessage = async ({ data: { id, items, mode, o, logo } }) => {
 			src.push(a.c);
 			found.push(...a.found);
 		}
-		let c = src[0];
+		let c = src[0], joins: number[] = [];
 		if (mode === "size") {
 			const { w, h, fit } = o;
 			if (fit === "width") {
@@ -138,6 +195,56 @@ self.onmessage = async ({ data: { id, items, mode, o, logo } }) => {
 				place(g, c, 0, 0, w, h, fit === "cut", o.up);
 				c = n;
 			}
+		} else if (mode === "crop") {
+			const k = items[0].crop || whole(), [W, H] = turnedSize(c.width, c.height, k), t = canvas(W, H);
+			drawTurned(ctx(t), c, c.width, c.height, k);
+			const n = canvas(W * k.w, H * k.h);
+			ctx(n).drawImage(t, -Math.round(W * k.x), -Math.round(H * k.y));
+			c = n;
+		} else if (mode === "tone") c = tone(c, o);
+		else if (mode === "gif") {
+			if (src.length < 2) throw Error("사진이 두 장 이상 필요합니다.");
+			const w = o.width, h = Math.round(o.shape ? w / o.shape : (w * c.height) / c.width);
+			const shots = src.map((s) => { const n = canvas(w, h), g = ctx(n); g.fillStyle = o.bg; g.fillRect(0, 0, w, h); place(g, s, 0, 0, w, h, o.cover); return n; });
+			const mid = o.fade ? 5 : 0, frames = shots.length * (1 + mid);
+			if (frames * w * h * 1.6 > 240000000) throw Error("움짤이 너무 큽니다. 가로를 줄이거나 사진 수를 줄여 주세요.");
+			const buf = new Uint8Array(frames * (w * h * 1.6 + 2000) + 4000), gif = new GifWriter(buf, w, h, { loop: 0 }), t = canvas(w, h), g = t.getContext("2d", { willReadFrequently: true })!;
+			const add = (delay: number) => { const { pixels, palette } = reduce(g.getImageData(0, 0, w, h).data); gif.addFrame(0, 0, w, h, pixels as any, { palette, delay }); };
+			shots.forEach((s, i) => {
+				g.globalAlpha = 1;
+				g.drawImage(s, 0, 0);
+				add(Math.round(o.each * 100));
+				for (let j = 1; j <= mid; j++) { g.globalAlpha = 1; g.drawImage(s, 0, 0); g.globalAlpha = j / (mid + 1); g.drawImage(shots[(i + 1) % shots.length], 0, 0); add(6); }
+			});
+			out.push({ b: new Blob([buf.slice(0, gif.end())], { type: "image/gif" }), w, h, over: false });
+		} else if (mode === "pdf") {
+			const pages: any[] = [];
+			for (let s of src) {
+				const k = Math.min(1, 2600 / Math.max(s.width, s.height));
+				if (k < 1) s = resized(s, s.width * k, s.height * k);
+				const { b, w, h } = await encode(s, { ...o, format: "jpeg", target: 0, bg: "#ffffff" }), jpg = new Uint8Array(await b.arrayBuffer());
+				if (o.page === "사진 크기") pages.push({ jpg, w, h, W: w * 0.75, H: h * 0.75, x: 0, y: 0, dw: w * 0.75, dh: h * 0.75 });
+				else {
+					const wide = w > h, W = wide ? 841.89 : 595.28, H = wide ? 595.28 : 841.89, m = o.margin ? 28 : 0, z = Math.min((W - m * 2) / w, (H - m * 2) / h);
+					pages.push({ jpg, w, h, W, H, x: (W - w * z) / 2, y: (H - h * z) / 2, dw: w * z, dh: h * z });
+				}
+			}
+			out.push({ b: pdf(pages), w: 0, h: 0, pages: pages.length });
+		} else if (mode === "split" && o.job === "붙이기") {
+			if (src.length < 2) throw Error("사진이 두 장 이상 필요합니다.");
+			const W = Math.max(...src.map((s) => s.width));
+			const parts = src.map((s, i) => {
+				const z = s.width === W ? s : resized(s, W, (s.height * W) / s.width), a = i ? Math.min(o.top, z.height - 1) : 0, b = i < src.length - 1 ? Math.min(o.bottom, z.height - a - 1) : 0;
+				if (!a && !b) return z;
+				const n = canvas(W, z.height - a - b);
+				ctx(n).drawImage(z, 0, -a);
+				return n;
+			});
+			joins = parts.map((s, i) => (!i ? 0 : Math.min(items[i].over ?? (o.find ? overlap(parts[i - 1], s) : 0), s.height - 1)));
+			c = canvas(W, parts.reduce((n, s, i) => n + s.height - joins[i], 0));
+			const g = ctx(c);
+			let y = 0;
+			parts.forEach((s, i) => { const k = joins[i]; g.drawImage(s, 0, k, W, s.height - k, 0, y, W, s.height - k); y += s.height - k; });
 		} else if (mode === "deco") c = framed(c, o);
 		else if (mode === "compare") {
 			if (src.length < 2) throw Error("사진이 두 장 필요합니다.");
@@ -243,11 +350,12 @@ self.onmessage = async ({ data: { id, items, mode, o, logo } }) => {
 		}
 		if (!out.length) out.push(await encode(c, o));
 		for (const r of out) {
+			if (r.b.type === "application/pdf" || r.b.type === "image/gif") continue;
 			const left = await exifr.parse(r.b, { gps: true } as any).catch(() => null);
 			if (left && Object.keys(left).some((k) => /GPS|latitude|longitude|^Make$|^Model$|DateTimeOriginal/i.test(k)))
 				throw Error("촬영 정보가 남아 있어 저장을 멈췄습니다.");
 		}
-		self.postMessage({ id, out, found: [...new Set(found)] });
+		self.postMessage({ id, out, found: [...new Set(found)], joins });
 	} catch (e) {
 		self.postMessage({ id, error: String((e as Error).message || e) });
 	}

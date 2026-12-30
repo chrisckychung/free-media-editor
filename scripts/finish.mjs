@@ -9,7 +9,7 @@ const out = ["방구석 AI 이미지·영상 편집툴에 들어간 오픈소스
 for (const name of Object.keys(pkg.dependencies)) {
 	const p = "node_modules/" + name;
 	out.push(`${name} ${lock[p].version} · ${lock[p].license}`);
-	for (const f of readdirSync(p).filter((n) => /^(licen[sc]e|notice)/i.test(n))) out.push(readFileSync(p + "/" + f, "utf8"));
+	for (const f of readdirSync(p).filter((n) => /^(licen[sc]e|notice)(\.\w+)?$/i.test(n))) out.push(readFileSync(p + "/" + f, "utf8"));
 }
 writeFileSync("dist/THIRD_PARTY.txt", out.join("\n\n"));
 const files = ["./", "./manifest.webmanifest", "./icons/icon-96.png", "./icons/icon-192.png", ...readdirSync("dist/assets").filter((f) => !f.endsWith(".wasm")).map((f) => "./assets/" + f)];

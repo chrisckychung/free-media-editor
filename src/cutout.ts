@@ -4,7 +4,7 @@ import { checkImage } from "./validation";
 import { corners, flood } from "./matte";
 export type Cut = { src: ImageData; fg: ImageData; mask: Uint8ClampedArray; undo: Uint8ClampedArray[]; kind: string; crop: { x: number; y: number; w: number } | null; made: string };
 type Item = { file: File; layers: Layer[]; cut?: Cut };
-export const paper: Record<string, [number, number]> = { "3×4": [354, 472], "3.5×4.5": [413, 531], 정사각: [600, 600] };
+export const paper: Record<string, [number, number]> = { "3×4": [354, 472], "3.5×4.5": [413, 531], 정사각: [600, 600], 스티커: [370, 320] };
 const tol = [22, 48, 90];
 let worker: Worker | null = null, seq = 0;
 const ui = { tool: "배경 누르기", brush: 1 };
@@ -58,7 +58,7 @@ export async function prepare(it: Item, o: any, tell: (s: string) => void, again
 	return c;
 }
 /** 어깨가 폭을 채우고 머리 위에 조금 여백이 남게 잡는다 */
-function frame(c: Cut, size: string) {
+function frame(c: Cut, size: string, line = 0) {
 	const { width: W, height: H } = c.src, [pw, ph] = paper[size], r = pw / ph;
 	if (c.crop) return { ...c.crop, h: c.crop.w / r };
 	let top = -1, l = W, rr = 0, hx = 0, hn = 0;
@@ -69,12 +69,32 @@ function frame(c: Cut, size: string) {
 		if (y < top + H * 0.12) { hx += x; hn++; }
 	}
 	if (top < 0) { top = 0; l = 0; rr = W; }
+	if (size === "스티커") {
+		// 테두리를 두른 뒤에도 가장자리에 10px쯤 남도록 그림에 꼭 맞춘다
+		let bot = top;
+		for (let y = H - 1; y > top; y -= 2) { let on = false; for (let x = 0; x < W; x += 2) if (c.mask[y * W + x] > 128) { on = true; break; } if (on) { bot = y; break; } }
+		const m = 12 + line, k = Math.min((pw - m * 2) / (rr - l + 1), (ph - m * 2) / (bot - top + 1)), w = pw / k;
+		c.crop = { x: (l + rr) / 2 - w / 2, y: (top + bot) / 2 - w / r / 2, w };
+		return { ...c.crop, h: w / r };
+	}
 	const mid = hn ? hx / hn : W / 2, half = Math.max(mid - l, rr - mid);
 	let w = Math.min(half * 2, W * 1.1), h = w / r;
 	const room = H - top;
 	if (h * 0.92 > room) { h = room / 0.92; w = h * r; }
 	c.crop = { x: mid - w / 2, y: top - h * 0.08, w };
 	return { ...c.crop, h };
+}
+/** 테두리 두께. 크기에 비례한다 */
+const edge = (o: any, w: number) => (o.line === "얇게" ? Math.max(2, w / 90) : o.line === "두껍게" ? Math.max(4, w / 42) : 0);
+function outline(g: CanvasRenderingContext2D, v: HTMLCanvasElement, x: number, y: number, w: number, h: number, r: number, color: string) {
+	const s = document.createElement("canvas"), q = s.getContext("2d")!;
+	s.width = g.canvas.width; s.height = g.canvas.height;
+	q.imageSmoothingQuality = "high";
+	q.drawImage(v, x, y, w, h);
+	q.globalCompositeOperation = "source-in";
+	q.fillStyle = color;
+	q.fillRect(0, 0, s.width, s.height);
+	for (const k of [1, 0.55]) for (let i = 0; i < 32; i++) { const a = (i * Math.PI) / 16; g.drawImage(s, Math.cos(a) * r * k, Math.sin(a) * r * k); }
 }
 function layer(c: Cut) {
 	const { width: W, height: H } = c.src, im = new ImageData(new Uint8ClampedArray(c.fg.data), W, H), v = document.createElement("canvas");
@@ -83,18 +103,39 @@ function layer(c: Cut) {
 	v.getContext("2d")!.putImageData(im, 0, 0);
 	return v;
 }
+/** JPG 머리글에 300dpi를 적어 인화할 때 크기가 맞게 한다 */
+async function dpi(b: Blob) {
+	const d = new Uint8Array(await b.arrayBuffer());
+	if (d[2] === 0xff && d[3] === 0xe0 && d[6] === 0x4a) { d[13] = 1; d[14] = 1; d[15] = 44; d[16] = 1; d[17] = 44; }
+	return d as BlobPart;
+}
 export async function finish(it: Item, o: any, format: string, quality: number) {
 	const c = it.cut!, v = layer(c), out = document.createElement("canvas"), clear = o.bg === "투명", g = out.getContext("2d")!;
-	const f = o.size === "원본" ? { x: 0, y: 0, w: v.width, h: v.height } : frame(c, o.size), [W, H] = o.size === "원본" ? [v.width, v.height] : paper[o.size].map((n) => n * 2);
+	const f = o.size === "원본" ? { x: 0, y: 0, w: v.width, h: v.height } : frame(c, o.size, edge(o, 370)), [W, H] = o.size === "원본" ? [v.width, v.height] : paper[o.size].map((n) => (o.size === "스티커" ? n : n * 2));
 	out.width = W; out.height = H;
 	if (!clear) { g.fillStyle = o.bg; g.fillRect(0, 0, W, H); }
 	g.imageSmoothingQuality = "high";
-	g.drawImage(v, (-f.x * W) / f.w, (-f.y * H) / f.h, (v.width * W) / f.w, (v.height * H) / f.h);
+	const at = [(-f.x * W) / f.w, (-f.y * H) / f.h, (v.width * W) / f.w, (v.height * H) / f.h] as const;
+	if (edge(o, W)) outline(g, v, ...at, edge(o, W), o.lineColor);
+	g.drawImage(v, ...at);
 	const type = clear ? (format === "webp" ? "image/webp" : "image/png") : "image/" + format;
 	const b = await new Promise<Blob | null>((ok) => out.toBlob(ok, type, quality));
 	if (!b) throw Error("사진을 만들지 못했습니다.");
 	const ext = b.type === "image/jpeg" ? "jpg" : b.type.slice(6);
-	return { file: new File([b], stem(it.file.name) + (clear ? "_투명" : "_배경") + "." + ext, { type: b.type }), w: W, h: H };
+	const list = [{ file: new File([b], stem(it.file.name) + (o.size === "스티커" ? "_스티커" : clear ? "_투명" : "_배경") + "." + ext, { type: b.type }), w: W, h: H }];
+	if (o.sheet && ["3×4", "3.5×4.5"].includes(o.size)) {
+		// 4×6인치(1800×1200) 사진 한 장에 300dpi 실제 크기로 늘어놓는다
+		const s = document.createElement("canvas"), q = s.getContext("2d")!, [w, h] = paper[o.size], gap = 18;
+		s.width = 1800; s.height = 1200;
+		q.fillStyle = "#fff"; q.fillRect(0, 0, 1800, 1200);
+		q.imageSmoothingQuality = "high";
+		const nx = Math.floor((1800 - gap) / (w + gap)), ny = Math.floor((1200 - gap) / (h + gap)), x0 = Math.round((1800 - nx * w - (nx - 1) * gap) / 2), y0 = Math.round((1200 - ny * h - (ny - 1) * gap) / 2);
+		q.strokeStyle = "#c8ccd0"; q.lineWidth = 1;
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = x0 + i * (w + gap), y = y0 + j * (h + gap); q.drawImage(out, x, y, w, h); q.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1); }
+		const j = await new Promise<Blob | null>((ok) => s.toBlob(ok, "image/jpeg", 0.95));
+		if (j) list.push({ file: new File([await dpi(j)], stem(it.file.name) + "_인화용_4x6.jpg", { type: "image/jpeg" }), w: 1800, h: 1200 });
+	}
+	return list;
 }
 export function cutPanel(c: HTMLElement, it: Item | undefined, o: any, changed: () => void, redo: () => void, redraw: () => void) {
 	const colors: [string, string][] = [["투명", "투명"], ["흰색", "#ffffff"], ["하늘색", "#cfe3f5"], ["연회색", "#e6e8ea"]];
@@ -105,8 +146,14 @@ export function cutPanel(c: HTMLElement, it: Item | undefined, o: any, changed: 
 	);
 	if (o.kind === "사람") c.firstElementChild!.insertAdjacentHTML("beforeend", "<span class=note>처음 한 번만 AI 파일 약 28MB를 받습니다. 와이파이에서 쓰시면 좋습니다.</span>");
 	if (!known) c.append(input("배경 색", "color", o.bg, (v) => { o.bg = v; changed(); }));
-	c.append(choose("크기", ["원본", ["증명사진 3×4cm", "3×4"], ["3.5×4.5cm", "3.5×4.5"], "정사각"], () => o.size, (v) => { o.size = v; if (it?.cut) it.cut.crop = null; if (ui.tool === "자리 맞추기" || v !== "원본") ui.tool = v === "원본" ? "배경 누르기" : "자리 맞추기"; redraw(); }));
-	if (o.size !== "원본" && o.size !== "정사각")
+	c.append(choose("크기", ["원본", ["증명사진 3×4cm", "3×4"], ["3.5×4.5cm", "3.5×4.5"], "정사각", ["LINE 스티커 370×320", "스티커"]], () => o.size, (v) => { o.size = v; if (it?.cut) it.cut.crop = null; if (ui.tool === "자리 맞추기" || v !== "원본") ui.tool = v === "원본" ? "배경 누르기" : "자리 맞추기"; redraw(); }));
+	c.append(choose("테두리", ["없음", "얇게", "두껍게"], () => o.line, (v) => { o.line = v; if (it?.cut && o.size === "스티커") it.cut.crop = null; redraw(); }));
+	if (o.line !== "없음") c.append(input("테두리 색", "color", o.lineColor, (v) => { o.lineColor = v; changed(); }));
+	if (o.size === "스티커") c.insertAdjacentHTML("beforeend", "<p class=note>가장자리를 10px쯤 비워 LINE 스티커 최대 크기로 맞춥니다. 올릴 때는 배경을 투명으로 두세요. LINE 규격은 2026년 12월 30일에 확인했습니다.</p>");
+	const id = ["3×4", "3.5×4.5"].includes(o.size);
+	if (id) c.append(input("4×6 사진 한 장에 여러 장 넣은 인화용도 만들기", "checkbox", o.sheet, (v) => { o.sheet = v; changed(); redraw(); }));
+	if (id && o.sheet) c.insertAdjacentHTML("beforeend", "<p class=note>인화할 때 ‘여백 없음’이나 ‘용지에 맞춤’을 고르면 크기가 조금 달라질 수 있습니다. 실제 크기(100%)로 뽑고 자로 재 보세요.</p>");
+	if (id)
 		c.insertAdjacentHTML("beforeend", "<p class='note warn'><strong>여권 사진으로는 쓰지 마세요.</strong> 외교부는 배경을 지우거나 합성한 사진을 받지 않습니다. 다른 신분증이나 시험 원서도 제출할 곳의 사진 규정을 먼저 확인하세요. (2026년 12월 30일 확인)</p>");
 	if (!it) return;
 	c.append(choose("고치기", [...(o.size !== "원본" ? ["자리 맞추기"] : []), "배경 누르기", "지우개", "되살리기"], () => ui.tool, (v) => { ui.tool = v; redraw(); }));
@@ -123,12 +170,14 @@ export function cutEditor(stage: HTMLElement, it: Item, o: any, changed: () => v
 	stage.innerHTML = "<div class='canvas clear'><canvas aria-label='배경을 지우는 사진'></canvas></div><p class=note role=status></p><div class=line></div>";
 	const v = $("canvas", stage) as HTMLCanvasElement, g = v.getContext("2d")!, note = $("[role=status]", stage), box = $(".canvas", stage);
 	let c: Cut, view: HTMLCanvasElement, vg: CanvasRenderingContext2D;
-	const fit = () => (o.size === "원본" ? { x: 0, y: 0, w: c.src.width, h: c.src.height } : frame(c, o.size));
+	const fit = () => (o.size === "원본" ? { x: 0, y: 0, w: c.src.width, h: c.src.height } : frame(c, o.size, edge(o, 370)));
 	const paint = () => {
+		if (!view) return;
 		const f = fit(), k = Math.min(1, 1400 / f.w), W = Math.round(f.w * k), H = Math.round(f.h * k);
 		if (v.width !== W || v.height !== H) { v.width = W; v.height = H; box.style.setProperty("--ratio", String(W / H)); stage.style.setProperty("--ratio", String(W / H)); }
 		g.clearRect(0, 0, W, H);
 		if (o.bg !== "투명") { g.fillStyle = o.bg; g.fillRect(0, 0, W, H); }
+		if (edge(o, W)) outline(g, view, -f.x * k, -f.y * k, view.width * k, view.height * k, edge(o, W), o.lineColor);
 		g.drawImage(view, -f.x * k, -f.y * k, view.width * k, view.height * k);
 	};
 	busy(true);
@@ -140,7 +189,7 @@ export function cutEditor(stage: HTMLElement, it: Item, o: any, changed: () => v
 		vg = view.getContext("2d")!;
 		note.textContent = c.kind === "못찾음" ? "배경이 한 가지 색이 아니라서 자동으로 지우지 못했습니다. ‘배경 누르기’로 지울 곳을 직접 눌러 주세요." : "";
 		if (o.size !== "원본") {
-			const f = frame(c, o.size), z = input("크기 맞추기", "range", 100, (n) => {
+			const f = frame(c, o.size, edge(o, 370)), z = input("크기 맞추기", "range", 100, (n) => {
 				const q = c.crop!, w = (f.w * 100) / Number(n), cx = q.x + q.w / 2, top = q.y;
 				Object.assign(q, { x: cx - w / 2, w, y: top });
 				paint();

@@ -75,17 +75,19 @@ legend { font-weight: 700; padding: 0 4px; }
 
 .canvas { overflow: auto; background: #26292d; max-height: 72vh; }
 .canvas canvas { display: block; touch-action: none; cursor: crosshair; height: auto; }
+.still canvas { width: 100%; }
+.still, .clear { max-height: none; }
 .clear { background: repeating-conic-gradient(#cfd3d7 0 25%, #fff 0 50%) 0 0/24px 24px; }
 .clear canvas { width: 100%; }
 .warn { border-left: 4px solid var(--red); padding: 4px 0 4px 12px; color: var(--ink); }
-input[type="range"] { width: min(360px, 80vw); padding: 0; accent-color: var(--red); }
+input[type="range"] { width: 288px; max-width: 100%; padding: 0; accent-color: var(--red); }
 .stage { width: 100%; max-width: calc(72vh * var(--ratio, 2)); }
 .done, .save { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 18px 0 12px; }
 .save { align-items: flex-end; border-top: 1px solid var(--line); padding-top: 14px; }
 .save .guess { width: 100%; }
 progress { width: min(360px, 100%); height: 12px; accent-color: var(--red); }
 .out { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
-.out > .note { width: 100%; }
+.out > .note, .out > .panel { width: 100%; }
 .out figure { background: var(--paper); max-width: 100%; }
 .out figure img, .out figure video { display: block; max-width: 100%; max-height: 60vh; }
 .out figure:only-of-type img { max-height: 70vh; }
@@ -115,6 +117,10 @@ figcaption { display: flex; justify-content: space-between; align-items: center;
 .shots figcaption button { min-height: 44px; border: 0; }
 .busy .panel, .busy .player { opacity: .5; }
 
+.out audio { display: block; width: min(420px, 90vw); }
+.tell { color: var(--ink); font-size: 16px; }
+.joining .names li .line { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+.joining .names button { grid-column: auto; grid-row: auto; }
 .pick { margin: 14px 0; }
 .names { list-style: none; margin: 14px 0; }
 .names li { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -130,6 +136,7 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
 @media (max-width: 380px) { .brand { font-size: 15px; } header nav a { padding: 0 10px; } }
 @media (max-width: 899px) { .player { order: -1; } }
 @media (min-width: 900px) {
+	.tabs { flex-wrap: wrap; }
 	.drop { margin-top: 24px; margin-inline: 0; padding-block: 56px 44px; }
 	.jobs { gap: 0 56px; }
 	.tabs { margin-inline: calc(50% - 50vw); padding-inline: max(16px, calc(50vw - 544px)); }
